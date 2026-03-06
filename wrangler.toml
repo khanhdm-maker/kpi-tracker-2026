@@ -1,0 +1,10 @@
+name = "kpi-tracker-2026"
+pages_build_output_dir = "public"
+compatibility_date = "2024-09-23"
+
+# Sau khi chạy "wrangler d1 create kpi-db"
+# Copy database_id vào đây
+[[d1_databases]]
+binding = "DB"
+database_name = "kpi-db"
+database_id = "1a1b389b-0f9b-4753-b71e-f90b59b1c735"

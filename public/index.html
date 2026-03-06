@@ -1,0 +1,1015 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KPI Tracker 2026</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://unpkg.com/recharts@2.13.3/umd/Recharts.js"></script>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html,body,#root{height:100%;background:#0d1117}
+body{font-family:'DM Mono','Courier New',monospace;-webkit-font-smoothing:antialiased}
+::-webkit-scrollbar{width:5px;height:5px}
+::-webkit-scrollbar-track{background:#161b22}
+::-webkit-scrollbar-thumb{background:#30363d;border-radius:3px}
+input,button,select,textarea{font-family:inherit}
+table{border-collapse:collapse}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useCallback, useMemo, createContext, useContext, useRef } = React;
+const { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } = Recharts;
+
+// ─── THEME ────────────────────────────────────────────────────────────────────
+const T = {
+  bg:'#0d1117', surf:'#161b22', surf2:'#21262d', surf3:'#2d333b',
+  border:'#30363d', border2:'#444c56',
+  text:'#e6edf3', muted:'#7d8590', dim:'#484f58',
+  blue:'#58a6ff', green:'#3fb950', orange:'#d29922', red:'#f85149',
+  purple:'#bc8cff', cyan:'#39d353',
+  rev:'#58a6ff', profit:'#3fb950', cost:'#f97316',
+};
+
+// ─── GLOBAL KPI ───────────────────────────────────────────────────────────────
+const GLOBAL_KPI = [
+  {month:1,label:'January',  revenue:2000000,profit:181818},
+  {month:2,label:'February', revenue:2060000,profit:187273},
+  {month:3,label:'March',    revenue:2121800,profit:192891},
+  {month:4,label:'April',    revenue:2227890,profit:202535},
+  {month:5,label:'May',      revenue:2339285,profit:212662},
+  {month:6,label:'June',     revenue:2456249,profit:223295},
+  {month:7,label:'July',     revenue:2652749,profit:241159},
+  {month:8,label:'August',   revenue:2864969,profit:260452},
+  {month:9,label:'September',revenue:3094166,profit:281288},
+  {month:10,label:'October', revenue:3403583,profit:309417},
+  {month:11,label:'November',revenue:3743941,profit:340358},
+  {month:12,label:'December',revenue:4118335,profit:374394},
+];
+const DAYS = [31,28,31,30,31,30,31,31,30,31,30,31];
+const MON  = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+
+// ─── UTILS ────────────────────────────────────────────────────────────────────
+const money = s => { const c=String(s).replace(/[$,\s]/g,''); return c===''||isNaN(+c)?null:+c; };
+const fmt = (v,s=false) => {
+  if(v==null) return '—';
+  const a=Math.abs(v);
+  if(a>=1e6) return `$${(v/1e6).toFixed(s?1:2)}M`;
+  if(a>=1e3) return `$${(v/1e3).toFixed(s?0:1)}K`;
+  return `$${Number(v).toLocaleString()}`;
+};
+const pct  = (a,t) => t>0&&a!=null ? +((a/t)*100).toFixed(1) : null;
+const stat = p => {
+  if(p==null) return {c:T.dim,   bg:'#21262d', label:'PENDING'};
+  if(p>=100)  return {c:T.green, bg:'#0f2d17', label:'ON TRACK'};
+  if(p>=80)   return {c:T.orange,bg:'#2d1d00', label:'NEAR'};
+  return            {c:T.red,   bg:'#2d0f10', label:'BEHIND'};
+};
+
+// ─── API CLIENT ───────────────────────────────────────────────────────────────
+const A = {
+  tok: ()=>localStorage.getItem('t'),
+  h()  { return {'Content-Type':'application/json',...(this.tok()?{Authorization:`Bearer ${this.tok()}`}:{})} },
+  async r(method,path,body) {
+    const res = await fetch(`/api${path}`,{method,headers:this.h(),body:body?JSON.stringify(body):undefined});
+    const d = await res.json();
+    if(!res.ok) throw new Error(d.error||'Error');
+    return d;
+  },
+  get(p)    { return this.r('GET',p); },
+  post(p,b) { return this.r('POST',p,b); },
+  put(p,b)  { return this.r('PUT',p,b); },
+  del(p)    { return this.r('DELETE',p); },
+};
+
+// ─── AUTH CONTEXT ─────────────────────────────────────────────────────────────
+const Ctx = createContext(null);
+function AuthProvider({children}) {
+  const [user,setUser] = useState(null);
+  const [boot,setBoot] = useState(true);
+  useEffect(()=>{
+    const t=localStorage.getItem('t');
+    if(t) A.get('/auth/me').then(d=>setUser(d.user)).catch(()=>localStorage.removeItem('t')).finally(()=>setBoot(false));
+    else setBoot(false);
+  },[]);
+  const login    = async(e,p)=>{ const d=await A.post('/auth/login',{email:e,password:p}); localStorage.setItem('t',d.token); setUser(d.user); return d.user; };
+  const register = async(e,p,n)=>{ const d=await A.post('/auth/register',{email:e,password:p,name:n}); localStorage.setItem('t',d.token); setUser(d.user); return d.user; };
+  const logout   = async()=>{ await A.post('/auth/logout').catch(()=>{}); localStorage.removeItem('t'); setUser(null); };
+  return <Ctx.Provider value={{user,boot,login,register,logout}}>{children}</Ctx.Provider>;
+}
+const useAuth = ()=>useContext(Ctx);
+
+// ─── SMALL COMPONENTS ─────────────────────────────────────────────────────────
+function Bar2({p,h=4}) {
+  const s=stat(p);
+  return <div style={{height:h,background:T.surf3,borderRadius:99,overflow:'hidden'}}>
+    <div style={{height:'100%',width:p!=null?`${Math.min(p,100)}%`:'0%',background:p!=null?s.c:T.dim,borderRadius:99,transition:'width .7s'}}/>
+  </div>;
+}
+const ROLE_C={admin:{c:'#bc8cff',bg:'#1e1030'},manager:{c:T.blue,bg:'#0d2040'},member:{c:T.green,bg:'#0a2010'}};
+function Badge({role}) {
+  const s=ROLE_C[role]||{c:T.muted,bg:T.surf2};
+  return <span style={{fontSize:9,fontWeight:700,padding:'3px 8px',borderRadius:99,background:s.bg,color:s.c,letterSpacing:1.5,whiteSpace:'nowrap'}}>{(role||'').toUpperCase()}</span>;
+}
+function Toast({m,t}) {
+  if(!m) return null;
+  const bg=t==='err'?T.red:t==='warn'?T.orange:T.green;
+  return <div style={{position:'fixed',bottom:20,right:20,background:bg,color:'#fff',padding:'10px 18px',borderRadius:8,fontSize:12,fontWeight:700,zIndex:9999,boxShadow:'0 4px 24px #0008',letterSpacing:.5}}>{m}</div>;
+}
+function useToast() {
+  const [m,setM]=useState(''); const [t,setT]=useState('ok');
+  const show=(msg,type='ok')=>{ setM(msg); setT(type); setTimeout(()=>setM(''),2600); };
+  return {m,t,show};
+}
+function Inp({label,value,onChange,placeholder,color,hint,disabled,onBlur,onKey,type='text',big=false}) {
+  const [f,setF]=useState(false);
+  return <div>
+    {label&&<div style={{fontSize:9,letterSpacing:3,color:color||T.muted,marginBottom:5,fontWeight:700}}>{label}</div>}
+    <input type={type} value={value} placeholder={placeholder} disabled={disabled}
+      onChange={e=>onChange&&onChange(e.target.value)}
+      onFocus={()=>setF(true)} onBlur={()=>{setF(false);onBlur&&onBlur();}} onKeyDown={e=>e.key==='Enter'&&onKey&&onKey()}
+      style={{width:'100%',background:f?'#0d1b2a':T.surf2,border:`1.5px solid ${f?(color||T.blue):value?T.border2:T.border}`,borderRadius:8,color:disabled?T.muted:T.text,fontSize:big?20:13,padding:big?'12px 14px':'9px 12px',outline:'none',transition:'all .2s',cursor:disabled?'not-allowed':'text',opacity:disabled?.55:1}}/>
+    {hint&&<div style={{fontSize:10,color:T.muted,marginTop:3}}>{hint}</div>}
+  </div>;
+}
+function Btn({children,onClick,color,disabled,small,danger,outline}) {
+  const bg = danger?'#2d0f10':outline?'transparent':color||'#238636';
+  const bc = danger?`1px solid ${T.red}55`:outline?`1px solid ${T.border}`:'none';
+  const tc = danger?T.red:outline?T.muted:'#fff';
+  return <button onClick={onClick} disabled={disabled}
+    style={{padding:small?'5px 12px':'10px 18px',borderRadius:8,border:bc,background:disabled?T.surf2:bg,color:disabled?T.muted:tc,fontFamily:'inherit',fontSize:small?10:12,fontWeight:700,cursor:disabled?'not-allowed':'pointer',letterSpacing:1,transition:'all .2s',whiteSpace:'nowrap'}}>
+    {children}</button>;
+}
+function Card({children,style={}}) {
+  return <div style={{background:T.surf,border:`1px solid ${T.border}`,borderRadius:12,padding:18,...style}}>{children}</div>;
+}
+
+// ─── LOGIN ────────────────────────────────────────────────────────────────────
+function Login() {
+  const {login,register}=useAuth();
+  const [mode,setMode]=useState('login');
+  const [f,setF]=useState({email:'',pw:'',name:''});
+  const [err,setErr]=useState('');
+  const [busy,setBusy]=useState(false);
+  const set=(k,v)=>setF(p=>({...p,[k]:v}));
+  const go=async()=>{
+    setErr(''); if(!f.email||!f.pw||(mode==='reg'&&!f.name)) return setErr('Điền đầy đủ thông tin');
+    setBusy(true);
+    try { mode==='login'?await login(f.email,f.pw):await register(f.email,f.pw,f.name); }
+    catch(e){ setErr(e.message); }
+    setBusy(false);
+  };
+  return <div style={{minHeight:'100vh',background:T.bg,display:'flex',alignItems:'center',justifyContent:'center',padding:20}}>
+    <div style={{width:'100%',maxWidth:380}}>
+      <div style={{textAlign:'center',marginBottom:32}}>
+        <div style={{fontSize:9,letterSpacing:8,color:T.dim,marginBottom:10}}>KPI PHẢI ĐẠT 2026</div>
+        <div style={{fontSize:32,fontWeight:500,color:T.text,letterSpacing:-1}}>Performance<br/><span style={{color:T.blue}}>Tracker</span></div>
+        <div style={{fontSize:10,color:T.muted,marginTop:8,letterSpacing:3}}>$33M REV · $3M PROFIT · 10% ROI</div>
+      </div>
+      <Card style={{boxShadow:'0 20px 60px #00000070'}}>
+        <div style={{display:'flex',background:T.surf2,borderRadius:8,padding:3,gap:3,marginBottom:22}}>
+          {[['login','ĐĂNG NHẬP'],['reg','ĐĂNG KÝ']].map(([k,l])=>(
+            <button key={k} onClick={()=>{setMode(k);setErr('');}}
+              style={{flex:1,padding:'8px 0',borderRadius:6,border:'none',background:mode===k?T.surf:'transparent',color:mode===k?T.text:T.muted,fontFamily:'inherit',fontSize:11,fontWeight:700,letterSpacing:2,cursor:'pointer'}}>
+              {l}</button>
+          ))}
+        </div>
+        <div style={{display:'flex',flexDirection:'column',gap:12}}>
+          {mode==='reg'&&<Inp label="HỌ TÊN" value={f.name} onChange={v=>set('name',v)} placeholder="Nguyễn Văn A" color={T.cyan}/>}
+          <Inp label="EMAIL" value={f.email} onChange={v=>set('email',v)} placeholder="ban@cty.com" type="email" onKey={go}/>
+          <Inp label="MẬT KHẨU" value={f.pw} onChange={v=>set('pw',v)} placeholder="••••••••" type="password" onKey={go}/>
+          {err&&<div style={{background:'#2d0f10',border:`1px solid ${T.red}44`,borderRadius:7,padding:'9px 12px',fontSize:12,color:T.red}}>{err}</div>}
+          <button onClick={go} disabled={busy}
+            style={{padding:'12px 0',borderRadius:9,border:'none',background:busy?T.dim:'#238636',color:'#fff',fontFamily:'inherit',fontSize:12,fontWeight:700,letterSpacing:2,cursor:busy?'not-allowed':'pointer',marginTop:4}}>
+            {busy?'...':(mode==='login'?'ĐĂNG NHẬP →':'TẠO TÀI KHOẢN →')}
+          </button>
+        </div>
+        <div style={{marginTop:18,padding:'12px 14px',background:'#0d2040',borderRadius:8,fontSize:11,color:T.muted,border:`1px solid ${T.blue}22`}}>
+          <div style={{fontWeight:700,color:T.blue,marginBottom:3,letterSpacing:1}}>ADMIN MẶC ĐỊNH</div>
+          <div>Email: <strong style={{color:T.text}}>admin@kpi.com</strong></div>
+          <div>Password: <strong style={{color:T.text}}>Admin@2026</strong></div>
+        </div>
+      </Card>
+    </div>
+  </div>;
+}
+
+// ─── KPI TRACKER ──────────────────────────────────────────────────────────────
+function KPITracker({uid,kpiOverride}) {
+  const yr = new Date().getFullYear();
+  const kpi = kpiOverride||GLOBAL_KPI;
+  const totalKR = kpi.reduce((s,k)=>s+k.revenue,0);
+  const totalKP = kpi.reduce((s,k)=>s+k.profit,0);
+
+  const [tab,setTab]   = useState('month');
+  const [mon,setMon]   = useState(0);
+  const [day,setDay]   = useState(1);
+  const [cMet,setCMet] = useState('revenue');
+  const [cTyp,setCTyp] = useState('monthly');
+  const [load,setLoad] = useState(true);
+  const {m:tm,t:tt,show} = useToast();
+
+  const [mAct,setMAct] = useState(Array(12).fill(null).map(()=>({r:'',c:'',p:''})));
+  const [dAct,setDAct] = useState(Array(12).fill(null).map((_,i)=>Array(DAYS[i]).fill(null).map(()=>({r:'',c:''}))));
+
+  // Load from API
+  useEffect(()=>{
+    if(!uid) return;
+    setLoad(true);
+    Promise.all([
+      A.get(`/kpi/${uid}/monthly?year=${yr}`),
+      ...Array.from({length:12},(_,i)=>A.get(`/kpi/${uid}/daily/${yr}/${i+1}`))
+    ]).then(([mo,...da])=>{
+      const nm=Array(12).fill(null).map(()=>({r:'',c:'',p:''}));
+      mo.monthly.forEach(x=>{ nm[x.month-1]={r:x.revenue!=null?String(x.revenue):'',c:x.cost!=null?String(x.cost):'',p:x.profit!=null?String(x.profit):''}; });
+      setMAct(nm);
+      const nd=Array(12).fill(null).map((_,i)=>Array(DAYS[i]).fill(null).map(()=>({r:'',c:''})));
+      da.forEach((d,i)=>d.daily.forEach(x=>{ if(x.day-1<DAYS[i]) nd[i][x.day-1]={r:x.revenue!=null?String(x.revenue):'',c:x.cost!=null?String(x.cost):''}; }));
+      setDAct(nd);
+    }).catch(e=>show(e.message,'err')).finally(()=>setLoad(false));
+  },[uid,yr]);
+
+  const saveMon = useCallback(async i=>{
+    const a=mAct[i];
+    try { await A.put(`/kpi/${uid}/monthly/${yr}/${i+1}`,{revenue:money(a.r),cost:money(a.c),profit:money(a.p)}); show('Đã lưu ✓'); }
+    catch(e){ show(e.message,'err'); }
+  },[mAct,uid,yr]);
+
+  const saveDay = useCallback(async(mi,d)=>{
+    const a=dAct[mi][d-1];
+    try { await A.put(`/kpi/${uid}/daily/${yr}/${mi+1}/${d}`,{revenue:money(a.r),cost:money(a.c)}); show('Đã lưu ✓'); }
+    catch(e){ show(e.message,'err'); }
+  },[dAct,uid,yr]);
+
+  // Derived
+  const der = mAct.map((a,i)=>{
+    const hDR=dAct[i].some(d=>money(d.r)!=null), hDC=dAct[i].some(d=>money(d.c)!=null);
+    const sR=dAct[i].reduce((s,d)=>s+(money(d.r)??0),0), sC=dAct[i].reduce((s,d)=>s+(money(d.c)??0),0);
+    const rev=hDR?sR:money(a.r), cost=hDC?sC:money(a.c);
+    const prof=money(a.p)??(rev!=null&&cost!=null?rev-cost:null);
+    return {rev,cost,prof,roi:rev&&rev>0&&prof!=null?+(prof/rev*100).toFixed(2):null,hDR,hDC};
+  });
+  const tRev=der.reduce((s,d)=>s+(d.rev??0),0);
+  const tPro=der.reduce((s,d)=>s+(d.prof??0),0);
+  const tCost=der.reduce((s,d)=>s+(d.cost??0),0);
+  const filled=der.filter(d=>d.rev!=null).length;
+
+  const K=kpi[mon], D=der[mon], A2=mAct[mon];
+
+  if(load) return <div style={{padding:60,textAlign:'center',color:T.muted,fontSize:13}}>Đang tải dữ liệu KPI...</div>;
+
+  const TB=(k,l)=><button onClick={()=>setTab(k)} style={{padding:'6px 13px',background:tab===k?T.surf2:'transparent',color:tab===k?T.text:T.muted,border:tab===k?`1px solid ${T.border}`:'1px solid transparent',cursor:'pointer',fontFamily:'inherit',fontSize:10,fontWeight:700,letterSpacing:1.5,borderRadius:7}}>{l}</button>;
+
+  return <div style={{color:T.text}}>
+    <Toast m={tm} t={tt}/>
+    {/* sub-header */}
+    <div style={{background:T.surf,borderBottom:`1px solid ${T.border}`,padding:'9px 22px',display:'flex',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',gap:8}}>
+      <div style={{fontSize:9,letterSpacing:4,color:T.muted}}>
+        MỤC TIÊU {yr} · {fmt(totalKR,true)} DOANH THU · {fmt(totalKP,true)} LỢI NHUẬN
+        {kpiOverride&&<span style={{marginLeft:10,background:'#0d2040',color:T.blue,padding:'2px 8px',borderRadius:99,fontSize:8,letterSpacing:1}}>KPI RIÊNG</span>}
+      </div>
+      <div style={{display:'flex',gap:3,background:T.surf2,borderRadius:8,padding:3}}>
+        {TB('month','◉ THÁNG')}{TB('daily','◈ NGÀY')}{TB('overview','▦ TỔNG QUAN')}{TB('chart','▲ BIỂU ĐỒ')}
+      </div>
+    </div>
+
+    {/* summary strip */}
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(140px,1fr))',gap:10,padding:'14px 22px 0'}}>
+      {[
+        {l:'DOANH THU YTD',v:fmt(tRev),sub:`Mục tiêu ${fmt(totalKR,true)}`,p:filled>0?pct(tRev,totalKR):null,c:T.rev},
+        {l:'LỢI NHUẬN YTD',v:fmt(tPro),sub:`Mục tiêu ${fmt(totalKP,true)}`,p:filled>0?pct(tPro,totalKP):null,c:T.profit},
+        {l:'CHI PHÍ YTD',v:fmt(tCost),sub:'Tổng thực tế',p:null,c:T.cost},
+        {l:'SỐ THÁNG NẠP',v:`${filled}/12`,sub:'tháng có dữ liệu',p:filled>0?Math.round(filled/12*100):null,c:T.muted},
+      ].map(({l,v,sub,p,c})=>{
+        const s=stat(p);
+        return <Card key={l} style={{padding:'14px 16px'}}>
+          <div style={{fontSize:9,letterSpacing:2.5,color:T.muted,fontWeight:600,marginBottom:5}}>{l}</div>
+          <div style={{fontSize:20,fontWeight:700,color:c,marginBottom:2}}>{v}</div>
+          <div style={{fontSize:11,color:T.muted,marginBottom:p!=null?8:0}}>{sub}</div>
+          {p!=null&&<><Bar2 p={p} h={3}/><div style={{display:'flex',justifyContent:'space-between',marginTop:5}}><span style={{fontSize:12,fontWeight:700,color:s.c}}>{p}%</span><span style={{fontSize:9,fontWeight:700,padding:'2px 6px',borderRadius:99,background:s.bg,color:s.c}}>{s.label}</span></div></>}
+        </Card>;
+      })}
+    </div>
+
+    {/* ── MONTH ── */}
+    {tab==='month'&&<div style={{padding:'14px 22px 30px',display:'flex',flexDirection:'column',gap:12}}>
+      <div style={{display:'flex',gap:5,flexWrap:'wrap'}}>
+        {kpi.map((k,i)=>{
+          const d2=der[i],fl=d2.rev!=null,p=pct(d2.rev,k.revenue),s=stat(p);
+          return <button key={i} onClick={()=>setMon(i)}
+            style={{padding:'4px 11px',borderRadius:7,fontFamily:'inherit',fontSize:11,fontWeight:mon===i?700:400,border:mon===i?`1.5px solid ${fl?s.c:T.blue}`:`1px solid ${T.border}`,background:mon===i?(fl?s.bg:'#0d2040'):T.surf,color:fl?s.c:mon===i?T.blue:T.muted,cursor:'pointer',position:'relative'}}>
+            {k.label.slice(0,3).toUpperCase()}
+            {fl&&<span style={{position:'absolute',top:-3,right:-3,width:6,height:6,borderRadius:'50%',background:s.c,border:`2px solid ${T.bg}`}}/>}
+          </button>;
+        })}
+      </div>
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
+        {/* Input */}
+        <Card style={{display:'flex',flexDirection:'column',gap:14}}>
+          <div>
+            <div style={{fontSize:9,letterSpacing:4,color:T.muted,fontWeight:600}}>DỮ LIỆU THỰC TẾ THÁNG</div>
+            <div style={{fontSize:24,fontWeight:700,color:T.text,marginTop:2}}>{K.label} {yr}</div>
+          </div>
+          <div style={{background:T.surf2,borderRadius:9,padding:'11px 13px',display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:8}}>
+            {[{l:'MỤC TIÊU DT',v:fmt(K.revenue,true),c:T.rev},{l:'MỤC TIÊU LN',v:fmt(K.profit,true),c:T.profit},{l:'MỤC TIÊU ROI',v:'10%',c:T.purple}].map(({l,v,c})=>(
+              <div key={l}><div style={{fontSize:8,letterSpacing:2,color:T.muted,fontWeight:600,marginBottom:2}}>{l}</div><div style={{fontSize:14,fontWeight:700,color:c}}>{v}</div></div>
+            ))}
+          </div>
+          {(D.hDR||D.hDC)&&<div style={{background:'#2d1d00',border:`1px solid ${T.orange}44`,borderRadius:7,padding:'7px 11px',fontSize:11,color:T.orange}}>⚡ Đang dùng tổng từ nhập liệu ngày</div>}
+          <Inp label="CHI PHÍ THỰC TẾ" value={A2.c} onChange={v=>setMAct(p=>p.map((x,i)=>i===mon?{...x,c:v}:x))} onBlur={()=>saveMon(mon)} placeholder="1800000" color={T.cost} disabled={D.hDC}/>
+          <Inp label="DOANH THU THỰC TẾ" value={A2.r} onChange={v=>setMAct(p=>p.map((x,i)=>i===mon?{...x,r:v}:x))} onBlur={()=>saveMon(mon)} placeholder="2100000" color={T.rev} disabled={D.hDR}/>
+          <Inp label="LỢI NHUẬN THỰC TẾ" value={A2.p} onChange={v=>setMAct(p=>p.map((x,i)=>i===mon?{...x,p:v}:x))} onBlur={()=>saveMon(mon)} placeholder="tự tính: DT − CP" color={T.profit} hint="Để trống → tự tính = Doanh thu − Chi phí"/>
+          <Btn onClick={()=>saveMon(mon)}>💾 LƯU THÁNG {K.label.slice(0,3).toUpperCase()}</Btn>
+        </Card>
+        {/* Results */}
+        <div style={{display:'flex',flexDirection:'column',gap:10}}>
+          {[{l:'DOANH THU',a:D.rev,t:K.revenue,c:T.rev},{l:'LỢI NHUẬN',a:D.prof,t:K.profit,c:T.profit}].map(({l,a,t,c})=>{
+            const p=pct(a,t),s=stat(p);
+            return <Card key={l} style={{border:`1.5px solid ${a!=null?c+'44':T.border}`}}>
+              <div style={{fontSize:9,letterSpacing:3,color:T.muted,marginBottom:5,fontWeight:600}}>{l}</div>
+              <div style={{fontSize:26,fontWeight:900,color:a!=null?T.text:'#333'}}>{fmt(a)}</div>
+              <div style={{fontSize:11,color:T.muted,marginBottom:9}}>Mục tiêu: {fmt(t)}</div>
+              <Bar2 p={p} h={5}/>
+              <div style={{display:'flex',justifyContent:'space-between',marginTop:8}}>
+                <span style={{fontSize:18,fontWeight:900,color:p!=null?s.c:'#333'}}>{p!=null?`${p}%`:'—'}</span>
+                {p!=null&&<span style={{fontSize:9,fontWeight:700,padding:'3px 8px',borderRadius:99,background:s.bg,color:s.c}}>{s.label}</span>}
+              </div>
+            </Card>;
+          })}
+          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10}}>
+            <Card><div style={{fontSize:9,letterSpacing:3,color:T.muted,marginBottom:5,fontWeight:600}}>CHI PHÍ</div>
+              <div style={{fontSize:20,fontWeight:900,color:D.cost!=null?T.cost:'#333'}}>{fmt(D.cost)}</div>
+              {D.rev&&D.cost?<div style={{fontSize:11,color:T.muted,marginTop:3}}>{(D.cost/D.rev*100).toFixed(1)}% doanh thu</div>:null}
+            </Card>
+            <Card><div style={{fontSize:9,letterSpacing:3,color:T.muted,marginBottom:5,fontWeight:600}}>ROI</div>
+              <div style={{fontSize:20,fontWeight:900,color:D.roi!=null?stat(pct(D.roi,10)).c:'#333'}}>{D.roi!=null?`${D.roi.toFixed(2)}%`:'—'}</div>
+              <div style={{fontSize:11,color:T.muted}}>Mục tiêu: 10%</div>
+              {D.roi!=null&&<div style={{marginTop:6}}><Bar2 p={pct(D.roi,10)} h={3}/></div>}
+            </Card>
+          </div>
+          <div style={{display:'flex',gap:8}}>
+            {[['← TRƯỚC',()=>setMon(Math.max(0,mon-1)),mon===0],['SAU →',()=>setMon(Math.min(11,mon+1)),mon===11]].map(([l,fn,dis])=>(
+              <button key={l} onClick={fn} disabled={dis} style={{flex:1,padding:'9px 0',borderRadius:8,border:`1px solid ${dis?T.border:T.blue}`,background:dis?T.surf2:'#0d2040',color:dis?T.muted:T.blue,cursor:dis?'not-allowed':'pointer',fontFamily:'inherit',fontSize:12,fontWeight:700}}>{l}</button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>}
+
+    {/* ── DAILY ── */}
+    {tab==='daily'&&<div style={{padding:'14px 22px 30px',display:'flex',flexDirection:'column',gap:12}}>
+      <div style={{display:'flex',gap:5,flexWrap:'wrap'}}>
+        {kpi.map((k,i)=>{
+          const has=dAct[i].some(d=>money(d.r)!=null||money(d.c)!=null);
+          return <button key={i} onClick={()=>{setMon(i);setDay(1);}}
+            style={{padding:'4px 11px',borderRadius:7,fontFamily:'inherit',fontSize:11,fontWeight:mon===i?700:400,border:mon===i?`1.5px solid ${T.blue}`:`1px solid ${T.border}`,background:mon===i?'#0d2040':T.surf,color:mon===i?T.blue:T.muted,cursor:'pointer',position:'relative'}}>
+            {k.label.slice(0,3).toUpperCase()}
+            {has&&<span style={{position:'absolute',top:-3,right:-3,width:6,height:6,borderRadius:'50%',background:T.cost,border:`2px solid ${T.bg}`}}/>}
+          </button>;
+        })}
+      </div>
+      <div style={{display:'grid',gridTemplateColumns:'155px 1fr',gap:12}}>
+        {/* Day list */}
+        <Card style={{padding:0,overflow:'hidden'}}>
+          <div style={{padding:'9px 13px',borderBottom:`1px solid ${T.border}`,fontSize:9,letterSpacing:2,color:T.muted,fontWeight:700}}>{K.label.toUpperCase()} · NGÀY</div>
+          <div style={{maxHeight:450,overflowY:'auto'}}>
+            {Array.from({length:DAYS[mon]},(_,i)=>{
+              const d2=i+1,dd=dAct[mon][i],has=money(dd.r)!=null||money(dd.c)!=null;
+              return <div key={d2} onClick={()=>setDay(d2)}
+                style={{padding:'8px 13px',background:day===d2?'#0d2040':'transparent',borderLeft:`2px solid ${day===d2?T.blue:'transparent'}`,cursor:'pointer',display:'flex',justifyContent:'space-between',alignItems:'center'}}>
+                <span style={{fontWeight:day===d2?700:400,color:day===d2?T.blue:T.muted,fontSize:12}}>Ngày {d2}</span>
+                {has&&<span style={{color:T.green,fontSize:12}}>✓</span>}
+              </div>;
+            })}
+          </div>
+        </Card>
+        {/* Day input */}
+        <div style={{display:'flex',flexDirection:'column',gap:10}}>
+          <Card>
+            <div style={{marginBottom:14}}>
+              <div style={{fontSize:9,letterSpacing:4,color:T.muted,fontWeight:600}}>NHẬP LIỆU NGÀY</div>
+              <div style={{fontSize:20,fontWeight:700,color:T.text}}>{K.label} — Ngày {day}</div>
+              <div style={{display:'flex',gap:14,marginTop:9,background:T.surf2,borderRadius:7,padding:'9px 12px',flexWrap:'wrap'}}>
+                {[{l:'MỤC TIÊU THÁNG',v:fmt(K.revenue,true),c:T.rev},{l:'TRUNG BÌNH/NGÀY',v:fmt(Math.round(K.revenue/DAYS[mon]),true),c:T.muted}].map(({l,v,c})=>(
+                  <div key={l}><div style={{fontSize:8,letterSpacing:1.5,color:T.muted,fontWeight:700,marginBottom:2}}>{l}</div><div style={{fontSize:12,fontWeight:700,color:c}}>{v}</div></div>
+                ))}
+              </div>
+            </div>
+            <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:14}}>
+              {[{f:'c',l:'CHI PHÍ NGÀY',c:T.cost},{f:'r',l:'DOANH THU NGÀY',c:T.rev}].map(({f,l,c})=>{
+                const v=dAct[mon][day-1][f];
+                return <Inp key={f} label={l} value={v} color={c} placeholder="0"
+                  onChange={nv=>setDAct(p=>p.map((mo,i)=>i!==mon?mo:mo.map((dy,di)=>di===day-1?{...dy,[f]:nv}:dy)))}
+                  onBlur={()=>saveDay(mon,day)}/>;
+              })}
+            </div>
+            {(()=>{
+              const dd=dAct[mon][day-1],r=money(dd.r),c=money(dd.c),pr=r!=null&&c!=null?r-c:null;
+              return pr!=null?<div style={{marginTop:11,background:pr>=0?'#0f2d17':'#2d0f10',borderRadius:7,padding:'9px 13px',display:'flex',justifyContent:'space-between'}}>
+                <span style={{fontSize:11,color:T.muted}}>Lợi nhuận ngày:</span>
+                <span style={{fontSize:15,fontWeight:700,color:pr>=0?T.green:T.red}}>{fmt(pr)}</span>
+              </div>:null;
+            })()}
+            <div style={{marginTop:11}}><Btn onClick={()=>saveDay(mon,day)}>💾 LƯU NGÀY {day}</Btn></div>
+            <div style={{display:'flex',gap:8,marginTop:10}}>
+              {[['← NGÀY TRƯỚC',()=>setDay(Math.max(1,day-1)),day===1],['NGÀY SAU →',()=>setDay(Math.min(DAYS[mon],day+1)),day===DAYS[mon]]].map(([l,fn,dis])=>(
+                <button key={l} onClick={fn} disabled={dis} style={{flex:1,padding:'8px 0',borderRadius:8,border:`1px solid ${dis?T.border:T.blue}`,background:dis?T.surf2:'#0d2040',color:dis?T.muted:T.blue,cursor:dis?'not-allowed':'pointer',fontFamily:'inherit',fontSize:11,fontWeight:700}}>{l}</button>
+              ))}
+            </div>
+          </Card>
+          {/* cumulative */}
+          <Card>
+            <div style={{fontSize:9,letterSpacing:2,color:T.muted,fontWeight:700,marginBottom:12}}>LŨY KẾ THÁNG {K.label.toUpperCase()} vs MỤC TIÊU</div>
+            {[{l:'DOANH THU',a:D.rev,t:K.revenue,c:T.rev},{l:'CHI PHÍ',a:D.cost,t:null,c:T.cost},{l:'LỢI NHUẬN',a:D.prof,t:K.profit,c:T.profit}].map(({l,a,t,c})=>{
+              const p=t?pct(a,t):null,s=stat(p);
+              return <div key={l} style={{marginBottom:12}}>
+                <div style={{display:'flex',justifyContent:'space-between',marginBottom:5}}>
+                  <span style={{fontSize:9,letterSpacing:2,color:T.muted,fontWeight:700}}>{l} <span style={{fontSize:13,fontWeight:700,color:a!=null?c:'#333'}}>{fmt(a,true)}</span></span>
+                  {t&&<span style={{fontSize:11,color:s.c,fontWeight:700}}>{p!=null?`${p}%`:'—'}</span>}
+                </div>
+                {t&&<Bar2 p={p} h={4}/>}
+              </div>;
+            })}
+          </Card>
+        </div>
+      </div>
+    </div>}
+
+    {/* ── OVERVIEW ── */}
+    {tab==='overview'&&<div style={{padding:'14px 22px 30px',overflowX:'auto'}}>
+      <Card style={{padding:0,overflow:'hidden'}}>
+        <table style={{width:'100%',fontSize:12}}>
+          <thead><tr style={{background:T.surf2}}>
+            {['THÁNG','MỤC TIÊU DT','CP THỰC','DT THỰC','DT %','MỤC TIÊU LN','LN THỰC','LN %','ROI','TRẠNG THÁI'].map(h=>(
+              <th key={h} style={{padding:'10px 11px',textAlign:'left',fontSize:8,letterSpacing:2,color:T.muted,fontWeight:700,borderBottom:`1px solid ${T.border}`,whiteSpace:'nowrap'}}>{h}</th>
+            ))}
+          </tr></thead>
+          <tbody>
+            {kpi.map((k,i)=>{
+              const d2=der[i],rp=pct(d2.rev,k.revenue),pp=pct(d2.prof,k.profit),rs=stat(rp),has=d2.rev!=null;
+              return <tr key={i} onClick={()=>{setMon(i);setTab('month');}}
+                style={{borderBottom:`1px solid ${T.border}22`,cursor:'pointer'}}
+                onMouseEnter={e=>e.currentTarget.style.background='#0d2040'}
+                onMouseLeave={e=>e.currentTarget.style.background='transparent'}>
+                <td style={{padding:'10px 11px',fontWeight:700,color:T.blue}}>{k.label}</td>
+                <td style={{padding:'10px 11px',color:T.muted}}>{fmt(k.revenue,true)}</td>
+                <td style={{padding:'10px 11px',color:has?T.cost:'#333',fontWeight:has?600:400}}>{fmt(d2.cost,true)}</td>
+                <td style={{padding:'10px 11px',color:has?T.rev:'#333',fontWeight:has?600:400}}>{fmt(d2.rev,true)}</td>
+                <td style={{padding:'10px 11px'}}>{rp!=null?<span style={{color:rs.c,fontWeight:700}}>{rp}%</span>:<span style={{color:'#333'}}>—</span>}</td>
+                <td style={{padding:'10px 11px',color:T.muted}}>{fmt(k.profit,true)}</td>
+                <td style={{padding:'10px 11px',color:has?T.profit:'#333',fontWeight:has?600:400}}>{fmt(d2.prof,true)}</td>
+                <td style={{padding:'10px 11px'}}>{pp!=null?<span style={{color:stat(pp).c,fontWeight:700}}>{pp}%</span>:<span style={{color:'#333'}}>—</span>}</td>
+                <td style={{padding:'10px 11px',color:d2.roi!=null?T.green:'#333'}}>{d2.roi!=null?`${d2.roi.toFixed(1)}%`:'—'}</td>
+                <td style={{padding:'10px 11px'}}><span style={{fontSize:8,fontWeight:700,padding:'2px 8px',borderRadius:99,background:has?rs.bg:T.surf2,color:has?rs.c:T.muted,letterSpacing:1}}>{has?rs.label:'PENDING'}</span></td>
+              </tr>;
+            })}
+          </tbody>
+          <tfoot><tr style={{background:'#0d2040',borderTop:`1px solid ${T.blue}33`}}>
+            <td style={{padding:'10px 11px',fontWeight:900,color:T.blue,fontSize:10,letterSpacing:1}}>TỔNG</td>
+            <td style={{padding:'10px 11px',color:T.muted,fontWeight:700}}>{fmt(totalKR,true)}</td>
+            <td style={{padding:'10px 11px',color:T.cost,fontWeight:700}}>{fmt(tCost,true)}</td>
+            <td style={{padding:'10px 11px',color:T.rev,fontWeight:700}}>{fmt(tRev,true)}</td>
+            <td style={{padding:'10px 11px'}}>{pct(tRev,totalKR)!=null&&<span style={{color:stat(pct(tRev,totalKR)).c,fontWeight:900}}>{pct(tRev,totalKR)}%</span>}</td>
+            <td style={{padding:'10px 11px',color:T.muted,fontWeight:700}}>{fmt(totalKP,true)}</td>
+            <td style={{padding:'10px 11px',color:T.profit,fontWeight:700}}>{fmt(tPro,true)}</td>
+            <td style={{padding:'10px 11px'}}>{pct(tPro,totalKP)!=null&&<span style={{color:stat(pct(tPro,totalKP)).c,fontWeight:900}}>{pct(tPro,totalKP)}%</span>}</td>
+            <td colSpan={2}/>
+          </tr></tfoot>
+        </table>
+      </Card>
+    </div>}
+
+    {/* ── CHARTS ── */}
+    {tab==='chart'&&<div style={{padding:'14px 22px 30px',display:'flex',flexDirection:'column',gap:14}}>
+      <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+        <div style={{display:'flex',gap:3,background:T.surf2,borderRadius:7,padding:3}}>
+          {[['monthly','12 Tháng'],['daily','Theo Ngày']].map(([k,l])=>(
+            <button key={k} onClick={()=>setCTyp(k)} style={{padding:'5px 11px',borderRadius:5,background:cTyp===k?T.surf:'transparent',color:cTyp===k?T.text:T.muted,border:cTyp===k?`1px solid ${T.border}`:'none',cursor:'pointer',fontFamily:'inherit',fontSize:10,fontWeight:700,letterSpacing:1}}>{l}</button>
+          ))}
+        </div>
+        {cTyp==='monthly'&&<div style={{display:'flex',gap:3,background:T.surf2,borderRadius:7,padding:3}}>
+          {[['revenue','Doanh Thu',T.rev],['cost','Chi Phí',T.cost],['profit','Lợi Nhuận',T.profit]].map(([k,l,c])=>(
+            <button key={k} onClick={()=>setCMet(k)} style={{padding:'5px 11px',borderRadius:5,background:cMet===k?T.surf:'transparent',color:cMet===k?c:T.muted,border:cMet===k?`1px solid ${c}44`:'none',cursor:'pointer',fontFamily:'inherit',fontSize:10,fontWeight:700,letterSpacing:1}}>{l}</button>
+          ))}
+        </div>}
+        {cTyp==='daily'&&<div style={{display:'flex',gap:3,background:T.surf2,borderRadius:7,padding:3,flexWrap:'wrap'}}>
+          {kpi.map((k,i)=><button key={i} onClick={()=>setMon(i)} style={{padding:'4px 9px',borderRadius:5,background:mon===i?T.surf:'transparent',color:mon===i?T.text:T.muted,border:mon===i?`1px solid ${T.border}`:'none',cursor:'pointer',fontFamily:'inherit',fontSize:10,fontWeight:700}}>{k.label.slice(0,3)}</button>)}
+        </div>}
+      </div>
+      {cTyp==='monthly'&&<Card>
+        <div style={{fontSize:9,letterSpacing:2,color:T.muted,marginBottom:14,fontWeight:700}}>{cMet==='revenue'?'DOANH THU':cMet==='cost'?'CHI PHÍ':'LỢI NHUẬN'} — THỰC TẾ vs MỤC TIÊU (12 THÁNG)</div>
+        <ResponsiveContainer width="100%" height={270}>
+          <BarChart data={kpi.map((k,i)=>({name:MON[i],'Mục tiêu':k[cMet==='profit'?'profit':'revenue'],'Thực tế':der[i][cMet==='revenue'?'rev':cMet==='cost'?'cost':'prof']??0}))} barGap={4}>
+            <CartesianGrid strokeDasharray="3 3" stroke={T.border} vertical={false}/>
+            <XAxis dataKey="name" tick={{fontSize:10,fill:T.muted,fontFamily:'inherit'}} axisLine={false} tickLine={false}/>
+            <YAxis tickFormatter={v=>fmt(v,true)} tick={{fontSize:9,fill:T.muted,fontFamily:'inherit'}} axisLine={false} tickLine={false} width={48}/>
+            <Tooltip content={({active,payload,label})=>active&&payload?.length?<div style={{background:T.surf,border:`1px solid ${T.border}`,borderRadius:8,padding:'9px 13px',fontSize:11}}><div style={{fontWeight:700,marginBottom:5}}>{label}</div>{payload.map(p=><div key={p.name} style={{display:'flex',gap:7,alignItems:'center',marginBottom:3}}><div style={{width:7,height:7,borderRadius:2,background:p.fill}}/><span style={{color:T.muted}}>{p.name}:</span><span style={{fontWeight:700}}>{fmt(p.value,true)}</span></div>)}</div>:null}/>
+            <Legend wrapperStyle={{fontSize:10,fontFamily:'inherit'}}/>
+            <Bar dataKey="Mục tiêu" fill={T.border2} radius={[4,4,0,0]}/>
+            <Bar dataKey="Thực tế" fill={cMet==='revenue'?T.rev:cMet==='cost'?T.cost:T.profit} radius={[4,4,0,0]}/>
+          </BarChart>
+        </ResponsiveContainer>
+      </Card>}
+      {cTyp==='daily'&&<Card>
+        <div style={{fontSize:9,letterSpacing:2,color:T.muted,marginBottom:14,fontWeight:700}}>THEO NGÀY — {K.label.toUpperCase()}</div>
+        <ResponsiveContainer width="100%" height={270}>
+          <BarChart data={dAct[mon].map((d2,i)=>({name:`N${i+1}`,'Chi phí':money(d2.c)??0,'Doanh thu':money(d2.r)??0,'Lợi nhuận':(money(d2.r)??0)-(money(d2.c)??0)}))} barSize={7} barGap={2}>
+            <CartesianGrid strokeDasharray="3 3" stroke={T.border} vertical={false}/>
+            <XAxis dataKey="name" tick={{fontSize:9,fill:T.muted,fontFamily:'inherit'}} axisLine={false} tickLine={false} interval={2}/>
+            <YAxis tickFormatter={v=>fmt(v,true)} tick={{fontSize:9,fill:T.muted,fontFamily:'inherit'}} axisLine={false} tickLine={false} width={48}/>
+            <Tooltip content={({active,payload,label})=>active&&payload?.length?<div style={{background:T.surf,border:`1px solid ${T.border}`,borderRadius:8,padding:'9px 13px',fontSize:11}}><div style={{fontWeight:700,marginBottom:5}}>{label}</div>{payload.map(p=><div key={p.name} style={{display:'flex',gap:7,alignItems:'center',marginBottom:3}}><div style={{width:7,height:7,borderRadius:2,background:p.fill}}/><span style={{color:T.muted}}>{p.name}:</span><span style={{fontWeight:700}}>{fmt(p.value,true)}</span></div>)}</div>:null}/>
+            <Legend wrapperStyle={{fontSize:10,fontFamily:'inherit'}}/>
+            <Bar dataKey="Chi phí" fill={T.cost} radius={[3,3,0,0]}/>
+            <Bar dataKey="Doanh thu" fill={T.rev} radius={[3,3,0,0]}/>
+            <Bar dataKey="Lợi nhuận" fill={T.profit} radius={[3,3,0,0]}/>
+          </BarChart>
+        </ResponsiveContainer>
+      </Card>}
+    </div>}
+  </div>;
+}
+
+// ─── ADMIN DASHBOARD ─────────────────────────────────────────────────────────
+function AdminDash() {
+  const {user:me}=useAuth();
+  const [users,setUsers]=useState([]);
+  const [sel,setSel]=useState(null);
+  const [sum,setSum]=useState(null);
+  const [kpiT,setKpiT]=useState(null);
+  const [load,setLoad]=useState(true);
+  const [sLoad,setSLoad]=useState(false);
+  const {m:tm,t:tt,show}=useToast();
+  const yr=new Date().getFullYear();
+
+  useEffect(()=>{A.get('/users').then(d=>setUsers(d.users)).catch(e=>show(e.message,'err')).finally(()=>setLoad(false));}, []);
+
+  const view=async u=>{
+    setSel(u); setSLoad(true);
+    try { const d=await A.get(`/kpi/${u.id}/summary/${yr}`); setSum(d.summary); setKpiT(d.kpi_targets); }
+    catch(e){ show(e.message,'err'); }
+    setSLoad(false);
+  };
+
+  if(load) return <div style={{padding:40,textAlign:'center',color:T.muted,fontSize:12}}>Đang tải...</div>;
+
+  const tR=sum?.reduce((s,r)=>s+(r.revenue||0),0)||0;
+  const tP=sum?.reduce((s,r)=>s+(r.profit||0),0)||0;
+  const kR=kpiT?.reduce((s,k)=>s+k.kpi_revenue,0)||GLOBAL_KPI.reduce((s,k)=>s+k.revenue,0);
+  const kP=kpiT?.reduce((s,k)=>s+k.kpi_profit,0)||GLOBAL_KPI.reduce((s,k)=>s+k.profit,0);
+  const fi=sum?.filter(r=>r.revenue!=null).length||0;
+
+  return <div style={{padding:'18px 22px'}}>
+    <Toast m={tm} t={tt}/>
+    <div style={{marginBottom:18}}>
+      <div style={{fontSize:9,letterSpacing:4,color:T.muted,fontWeight:700}}>DASHBOARD {me.role.toUpperCase()}</div>
+      <div style={{fontSize:20,fontWeight:700,color:T.text}}>KPI Toàn Đội</div>
+    </div>
+    <div style={{display:'grid',gridTemplateColumns:sel?'200px 1fr':'repeat(auto-fill,minmax(180px,1fr))',gap:12}}>
+      {!sel?users.map(u=>(
+        <Card key={u.id} style={{cursor:'pointer',transition:'border-color .2s'}}
+          onMouseEnter={e=>e.currentTarget.style.borderColor=T.blue}
+          onMouseLeave={e=>e.currentTarget.style.borderColor=T.border}
+          onClick={()=>view(u)}>
+          <div style={{display:'flex',justifyContent:'space-between',marginBottom:11}}>
+            <div style={{width:36,height:36,borderRadius:'50%',background:'#0d2040',border:`1px solid ${T.blue}44`,display:'flex',alignItems:'center',justifyContent:'center',color:T.blue,fontWeight:700,fontSize:14}}>{u.name.charAt(0).toUpperCase()}</div>
+            <Badge role={u.role}/>
+          </div>
+          <div style={{fontWeight:700,color:T.text,fontSize:13,marginBottom:2}}>{u.name}</div>
+          <div style={{fontSize:11,color:T.muted,marginBottom:10}}>{u.email}</div>
+          <div style={{fontSize:10,color:T.blue,fontWeight:700,letterSpacing:1}}>XEM KPI →</div>
+        </Card>
+      )):(
+        <div style={{display:'flex',flexDirection:'column',gap:5}}>
+          {users.map(u=>(
+            <div key={u.id} onClick={()=>view(u)}
+              style={{background:sel.id===u.id?'#0d2040':T.surf,border:`1.5px solid ${sel.id===u.id?T.blue:T.border}`,borderRadius:9,padding:'9px 12px',cursor:'pointer'}}>
+              <div style={{fontWeight:700,color:sel.id===u.id?T.blue:T.text,fontSize:12}}>{u.name}</div>
+              <Badge role={u.role}/>
+            </div>
+          ))}
+        </div>
+      )}
+      {sel&&<div>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',marginBottom:12}}>
+          <div>
+            <div style={{fontSize:9,letterSpacing:3,color:T.muted,fontWeight:700}}>KPI CỦA</div>
+            <div style={{fontSize:19,fontWeight:700,color:T.text}}>{sel.name}</div>
+            <div style={{fontSize:11,color:T.muted}}>{sel.email} · {yr}</div>
+          </div>
+          <Btn small outline onClick={()=>{setSel(null);setSum(null);}}>✕ Đóng</Btn>
+        </div>
+        {sum&&<div style={{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:9,marginBottom:12}}>
+          {[{l:'DOANH THU YTD',v:fmt(tR,true),sub:`KPI: ${fmt(kR,true)}`,p:pct(tR,kR),c:T.rev},{l:'LỢI NHUẬN YTD',v:fmt(tP,true),sub:`KPI: ${fmt(kP,true)}`,p:pct(tP,kP),c:T.profit},{l:'THÁNG ĐÃ NẠP',v:`${fi}/12`,sub:'tháng',p:fi>0?Math.round(fi/12*100):null,c:T.muted}].map(({l,v,sub,p,c})=>{
+            const s=stat(p);
+            return <Card key={l} style={{padding:'12px 14px'}}>
+              <div style={{fontSize:8,letterSpacing:2.5,color:T.muted,fontWeight:600,marginBottom:4}}>{l}</div>
+              <div style={{fontSize:17,fontWeight:700,color:c,marginBottom:2}}>{v}</div>
+              <div style={{fontSize:10,color:T.muted,marginBottom:p!=null?7:0}}>{sub}</div>
+              {p!=null&&<><Bar2 p={p} h={3}/><div style={{display:'flex',justifyContent:'space-between',marginTop:4}}><span style={{fontSize:11,fontWeight:700,color:s.c}}>{p}%</span><span style={{fontSize:8,fontWeight:700,padding:'2px 6px',borderRadius:99,background:s.bg,color:s.c}}>{s.label}</span></div></>}
+            </Card>;
+          })}
+        </div>}
+        {sLoad?<div style={{padding:30,textAlign:'center',color:T.muted,fontSize:12}}>Đang tải...</div>
+        :sum?<Card style={{padding:0,overflow:'hidden'}}>
+          <table style={{width:'100%',fontSize:11}}>
+            <thead><tr style={{background:T.surf2}}>
+              {['THÁNG','MỤC TIÊU DT','THỰC TẾ DT','DT %','MỤC TIÊU LN','THỰC TẾ LN','LN %','ROI','TRẠNG THÁI'].map(h=>(
+                <th key={h} style={{padding:'8px 10px',textAlign:'left',fontSize:8,letterSpacing:1.5,color:T.muted,fontWeight:700,borderBottom:`1px solid ${T.border}`,whiteSpace:'nowrap'}}>{h}</th>
+              ))}
+            </tr></thead>
+            <tbody>{sum.map((row,i)=>{
+              const rp=pct(row.revenue,row.kpi_revenue),pp=pct(row.profit,row.kpi_profit),rs=stat(rp),hd=row.revenue!=null;
+              return <tr key={row.month} style={{borderBottom:`1px solid ${T.border}22`}}
+                onMouseEnter={e=>e.currentTarget.style.background='#0d2040'}
+                onMouseLeave={e=>e.currentTarget.style.background='transparent'}>
+                <td style={{padding:'8px 10px',fontWeight:700,color:T.blue}}>{MON[row.month-1]}</td>
+                <td style={{padding:'8px 10px',color:T.muted}}>{fmt(row.kpi_revenue,true)}</td>
+                <td style={{padding:'8px 10px',color:hd?T.rev:'#333',fontWeight:hd?600:400}}>{fmt(row.revenue,true)}</td>
+                <td style={{padding:'8px 10px'}}>{rp!=null?<span style={{color:rs.c,fontWeight:700}}>{rp}%</span>:<span style={{color:'#333'}}>—</span>}</td>
+                <td style={{padding:'8px 10px',color:T.muted}}>{fmt(row.kpi_profit,true)}</td>
+                <td style={{padding:'8px 10px',color:hd?T.profit:'#333',fontWeight:hd?600:400}}>{fmt(row.profit,true)}</td>
+                <td style={{padding:'8px 10px'}}>{pp!=null?<span style={{color:stat(pp).c,fontWeight:700}}>{pp}%</span>:<span style={{color:'#333'}}>—</span>}</td>
+                <td style={{padding:'8px 10px',color:row.roi!=null?T.green:'#333'}}>{row.roi!=null?`${row.roi.toFixed(1)}%`:'—'}</td>
+                <td style={{padding:'8px 10px'}}><span style={{fontSize:8,fontWeight:700,padding:'2px 7px',borderRadius:99,background:hd?rs.bg:T.surf2,color:hd?rs.c:T.muted,letterSpacing:1}}>{hd?rs.label:'PENDING'}</span></td>
+              </tr>;
+            })}</tbody>
+          </table>
+        </Card>:null}
+      </div>}
+    </div>
+  </div>;
+}
+
+// ─── TEAMS PAGE ───────────────────────────────────────────────────────────────
+function TeamsPage() {
+  const {user:me}=useAuth();
+  const [teams,setTeams]=useState([]);
+  const [allU,setAllU]=useState([]);
+  const [selT,setSelT]=useState(null);
+  const [det,setDet]=useState(null);
+  const [rep,setRep]=useState(null);
+  const [newName,setNewName]=useState('');
+  const [load,setLoad]=useState(true);
+  const [subTab,setSubTab]=useState('members');
+  const [editKpi,setEditKpi]=useState(null);
+  const [kpiD,setKpiD]=useState({});
+  const {m:tm,t:tt,show}=useToast();
+  const yr=new Date().getFullYear();
+
+  const loadT=()=>A.get('/teams').then(d=>setTeams(d.teams)).catch(()=>{});
+  const loadU=()=>A.get('/users').then(d=>setAllU(d.users)).catch(()=>{});
+  useEffect(()=>{Promise.all([loadT(),loadU()]).finally(()=>setLoad(false));}, []);
+
+  const loadDet=async id=>{
+    const [d,r]=await Promise.all([A.get(`/teams/${id}`),A.get(`/teams/${id}/report?year=${yr}`)]);
+    setDet(d); setRep(r);
+  };
+  const selTeam=t=>{setSelT(t);setSubTab('members');loadDet(t.id);};
+
+  const create=async()=>{
+    if(!newName.trim())return;
+    try{await A.post('/teams',{name:newName.trim()});setNewName('');await loadT();show('Đã tạo team!');}
+    catch(e){show(e.message,'err');}
+  };
+  const addMember=async uid=>{
+    try{await A.post(`/teams/${selT.id}/members`,{userId:uid});await loadDet(selT.id);show('Đã thêm!');}
+    catch(e){show(e.message,'err');}
+  };
+  const rmMember=async uid=>{
+    if(!confirm('Xóa member này?'))return;
+    try{await A.del(`/teams/${selT.id}/members/${uid}`);await loadDet(selT.id);show('Đã xóa');}
+    catch(e){show(e.message,'err');}
+  };
+  const delTeam=async()=>{
+    if(!confirm('Xóa team này?'))return;
+    try{await A.del(`/teams/${selT.id}`);setSelT(null);setDet(null);setRep(null);await loadT();show('Đã xóa team');}
+    catch(e){show(e.message,'err');}
+  };
+  const startKpi=mb=>{
+    setEditKpi(mb.id);
+    const d={};
+    GLOBAL_KPI.forEach((k,i)=>{
+      let r=k.revenue,p=k.profit;
+      if(mb.kpi_revenue_override){try{const a=JSON.parse(mb.kpi_revenue_override);r=a[i]||k.revenue;}catch{}}
+      if(mb.kpi_profit_override){try{const a=JSON.parse(mb.kpi_profit_override);p=a[i]||k.profit;}catch{}}
+      d[i]={r:String(r),p:String(p)};
+    });
+    setKpiD(d);
+  };
+  const saveKpi=async mid=>{
+    const ra=GLOBAL_KPI.map((_,i)=>parseFloat(kpiD[i]?.r)||GLOBAL_KPI[i].revenue);
+    const pa=GLOBAL_KPI.map((_,i)=>parseFloat(kpiD[i]?.p)||GLOBAL_KPI[i].profit);
+    try{await A.put(`/teams/${selT.id}/members/${mid}`,{kpi_revenue_override:ra,kpi_profit_override:pa});await loadDet(selT.id);setEditKpi(null);show('Đã lưu KPI!');}
+    catch(e){show(e.message,'err');}
+  };
+  const resetKpi=async mid=>{
+    try{await A.put(`/teams/${selT.id}/members/${mid}`,{kpi_revenue_override:null,kpi_profit_override:null});await loadDet(selT.id);show('Đã reset KPI về mặc định');}
+    catch(e){show(e.message,'err');}
+  };
+  const exportCsv=()=>{
+    if(!rep)return;
+    const rows=[['Tên','Email','Role','DT thực','CP thực','LN thực','KPI DT','KPI LN','DT %','LN %']];
+    rep.members?.forEach(mb=>{
+      const rp=pct(mb.totals?.revenue,mb.totals?.kpi_revenue)||0;
+      const pp=pct(mb.totals?.profit,mb.totals?.kpi_profit)||0;
+      rows.push([mb.name,mb.email,mb.role,mb.totals?.revenue||0,mb.totals?.cost||0,mb.totals?.profit||0,mb.totals?.kpi_revenue||0,mb.totals?.kpi_profit||0,rp,pp]);
+    });
+    const csv=rows.map(r=>r.join(',')).join('\n');
+    const a=document.createElement('a');a.href='data:text/csv,'+encodeURIComponent(csv);a.download=`team-${rep.team?.name}-${yr}.csv`;a.click();
+  };
+
+  if(load) return <div style={{padding:40,textAlign:'center',color:T.muted,fontSize:12}}>Đang tải...</div>;
+  const memIds=det?.members?.map(m=>m.id)||[];
+  const nonMem=allU.filter(u=>!memIds.includes(u.id));
+
+  return <div style={{padding:'18px 22px',display:'grid',gridTemplateColumns:selT?'220px 1fr':'1fr',gap:14}}>
+    <Toast m={tm} t={tt}/>
+    <div>
+      <div style={{marginBottom:16}}>
+        <div style={{fontSize:9,letterSpacing:4,color:T.muted,fontWeight:700}}>QUẢN LÝ</div>
+        <div style={{fontSize:20,fontWeight:700,color:T.text}}>Teams</div>
+      </div>
+      {['admin','manager'].includes(me.role)&&<div style={{display:'flex',gap:8,marginBottom:12}}>
+        <input value={newName} onChange={e=>setNewName(e.target.value)} placeholder="Tên team mới..." onKeyDown={e=>e.key==='Enter'&&create()}
+          style={{flex:1,background:T.surf2,border:`1px solid ${T.border}`,borderRadius:7,color:T.text,fontFamily:'inherit',fontSize:12,padding:'8px 11px',outline:'none'}}/>
+        <Btn small onClick={create}>+ TẠO</Btn>
+      </div>}
+      <div style={{display:'flex',flexDirection:'column',gap:6}}>
+        {!teams.length&&<div style={{color:T.muted,fontSize:12,textAlign:'center',padding:20}}>Chưa có team nào</div>}
+        {teams.map(t=>(
+          <div key={t.id} onClick={()=>selTeam(t)}
+            style={{background:selT?.id===t.id?'#0d2040':T.surf,border:`1.5px solid ${selT?.id===t.id?T.blue:T.border}`,borderRadius:9,padding:'11px 13px',cursor:'pointer'}}>
+            <div style={{fontWeight:700,color:selT?.id===t.id?T.blue:T.text,fontSize:13}}>{t.name}</div>
+            <div style={{fontSize:10,color:T.muted,marginTop:3}}>{t.manager_name} · {t.member_count} thành viên</div>
+          </div>
+        ))}
+      </div>
+    </div>
+
+    {selT&&<div style={{display:'flex',flexDirection:'column',gap:12}}>
+      {/* header */}
+      <Card>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start'}}>
+          <div>
+            <div style={{fontSize:9,letterSpacing:3,color:T.muted,fontWeight:700}}>TEAM</div>
+            <div style={{fontSize:18,fontWeight:700,color:T.text}}>{selT.name}</div>
+            <div style={{fontSize:11,color:T.muted}}>Manager: {selT.manager_name}</div>
+          </div>
+          <div style={{display:'flex',gap:7}}>
+            <Btn small outline onClick={exportCsv}>⬇ CSV</Btn>
+            {(me.role==='admin'||selT.manager_id===me.id)&&<Btn small danger onClick={delTeam}>XÓA</Btn>}
+            <Btn small outline onClick={()=>{setSelT(null);setDet(null);setRep(null);}}>✕</Btn>
+          </div>
+        </div>
+      </Card>
+      {/* sub tabs */}
+      <div style={{display:'flex',gap:3,background:T.surf2,borderRadius:8,padding:3}}>
+        {[['members','THÀNH VIÊN'],['report','BÁO CÁO'],['kpi','KPI RIÊNG']].map(([k,l])=>(
+          <button key={k} onClick={()=>setSubTab(k)} style={{flex:1,padding:'7px 0',borderRadius:6,border:'none',background:subTab===k?T.surf:'transparent',color:subTab===k?T.text:T.muted,fontFamily:'inherit',fontSize:10,fontWeight:700,letterSpacing:1.5,cursor:'pointer'}}>{l}</button>
+        ))}
+      </div>
+
+      {/* members */}
+      {subTab==='members'&&<Card>
+        <div style={{fontSize:9,letterSpacing:2,color:T.muted,fontWeight:700,marginBottom:12}}>THÀNH VIÊN ({det?.members?.length||0})</div>
+        <div style={{display:'flex',flexDirection:'column',gap:7}}>
+          {det?.members?.map(mb=>(
+            <div key={mb.id} style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'9px 12px',background:T.surf2,borderRadius:9}}>
+              <div>
+                <div style={{fontWeight:700,color:T.text,fontSize:13}}>{mb.name}</div>
+                <div style={{fontSize:10,color:T.muted}}>{mb.email}</div>
+              </div>
+              <div style={{display:'flex',gap:7,alignItems:'center'}}>
+                <Badge role={mb.role}/>
+                {mb.kpi_revenue_override&&<span style={{fontSize:8,fontWeight:700,padding:'2px 7px',borderRadius:99,background:'#0d2040',color:T.blue,letterSpacing:1}}>KPI RIÊNG</span>}
+                {(me.role==='admin'||selT.manager_id===me.id)&&<Btn small danger onClick={()=>rmMember(mb.id)}>XÓA</Btn>}
+              </div>
+            </div>
+          ))}
+          {!det?.members?.length&&<div style={{color:T.muted,fontSize:12,textAlign:'center',padding:10}}>Chưa có thành viên</div>}
+        </div>
+        {['admin','manager'].includes(me.role)&&nonMem.length>0&&<div style={{marginTop:14}}>
+          <div style={{fontSize:9,letterSpacing:2,color:T.muted,fontWeight:700,marginBottom:8}}>THÊM THÀNH VIÊN</div>
+          <div style={{display:'flex',flexWrap:'wrap',gap:6}}>
+            {nonMem.map(u=>(
+              <button key={u.id} onClick={()=>addMember(u.id)}
+                style={{padding:'5px 11px',borderRadius:7,border:`1px solid ${T.border}`,background:T.surf,color:T.text,fontFamily:'inherit',fontSize:11,fontWeight:600,cursor:'pointer'}}>
+                + {u.name} <span style={{fontSize:9,color:T.muted}}>({u.role})</span>
+              </button>
+            ))}
+          </div>
+        </div>}
+      </Card>}
+
+      {/* report */}
+      {subTab==='report'&&rep&&<Card style={{padding:0,overflow:'hidden'}}>
+        <div style={{padding:'13px 16px',borderBottom:`1px solid ${T.border}`,fontSize:9,letterSpacing:2,color:T.muted,fontWeight:700}}>BÁO CÁO TEAM {yr}</div>
+        <div style={{overflowX:'auto'}}>
+          <table style={{width:'100%',fontSize:11}}>
+            <thead><tr style={{background:T.surf2}}>
+              {['THÀNH VIÊN','DT THỰC','CP THỰC','LN THỰC','KPI DT','KPI LN','DT %','LN %','THÁNG NẠP'].map(h=>(
+                <th key={h} style={{padding:'9px 11px',textAlign:'left',fontSize:8,letterSpacing:1.5,color:T.muted,fontWeight:700,borderBottom:`1px solid ${T.border}`,whiteSpace:'nowrap'}}>{h}</th>
+              ))}
+            </tr></thead>
+            <tbody>{rep.members?.map(mb=>{
+              const rp=pct(mb.totals?.revenue,mb.totals?.kpi_revenue),pp=pct(mb.totals?.profit,mb.totals?.kpi_profit);
+              return <tr key={mb.id} style={{borderBottom:`1px solid ${T.border}22`}}
+                onMouseEnter={e=>e.currentTarget.style.background='#0d2040'}
+                onMouseLeave={e=>e.currentTarget.style.background='transparent'}>
+                <td style={{padding:'9px 11px'}}><div style={{fontWeight:700,color:T.text,fontSize:12}}>{mb.name}</div><div style={{fontSize:10,color:T.muted}}>{mb.email}</div></td>
+                <td style={{padding:'9px 11px',color:T.rev,fontWeight:700}}>{fmt(mb.totals?.revenue,true)}</td>
+                <td style={{padding:'9px 11px',color:T.cost,fontWeight:700}}>{fmt(mb.totals?.cost,true)}</td>
+                <td style={{padding:'9px 11px',color:T.profit,fontWeight:700}}>{fmt(mb.totals?.profit,true)}</td>
+                <td style={{padding:'9px 11px',color:T.muted}}>{fmt(mb.totals?.kpi_revenue,true)}</td>
+                <td style={{padding:'9px 11px',color:T.muted}}>{fmt(mb.totals?.kpi_profit,true)}</td>
+                <td style={{padding:'9px 11px'}}>{rp!=null?<span style={{color:stat(rp).c,fontWeight:700}}>{rp}%</span>:<span style={{color:'#333'}}>—</span>}</td>
+                <td style={{padding:'9px 11px'}}>{pp!=null?<span style={{color:stat(pp).c,fontWeight:700}}>{pp}%</span>:<span style={{color:'#333'}}>—</span>}</td>
+                <td style={{padding:'9px 11px',color:T.muted}}>{mb.monthly?.filter(r=>r.revenue).length||0}/12</td>
+              </tr>;
+            })}</tbody>
+            <tfoot><tr style={{background:'#0d2040',borderTop:`1px solid ${T.blue}33`}}>
+              <td style={{padding:'9px 11px',fontWeight:900,color:T.blue,fontSize:10,letterSpacing:1}}>TỔNG TEAM</td>
+              <td style={{padding:'9px 11px',color:T.rev,fontWeight:900}}>{fmt(rep.members?.reduce((s,m)=>s+(m.totals?.revenue||0),0),true)}</td>
+              <td style={{padding:'9px 11px',color:T.cost,fontWeight:900}}>{fmt(rep.members?.reduce((s,m)=>s+(m.totals?.cost||0),0),true)}</td>
+              <td style={{padding:'9px 11px',color:T.profit,fontWeight:900}}>{fmt(rep.members?.reduce((s,m)=>s+(m.totals?.profit||0),0),true)}</td>
+              <td colSpan={5}/>
+            </tr></tfoot>
+          </table>
+        </div>
+      </Card>}
+
+      {/* personal KPI */}
+      {subTab==='kpi'&&<Card>
+        <div style={{fontSize:9,letterSpacing:2,color:T.muted,fontWeight:700,marginBottom:5}}>GÁN MỤC TIÊU KPI RIÊNG CHO TỪNG THÀNH VIÊN</div>
+        <div style={{fontSize:11,color:T.muted,marginBottom:14}}>Override mục tiêu toàn cục. Để trống = dùng KPI mặc định.</div>
+        {det?.members?.map(mb=>(
+          <div key={mb.id} style={{marginBottom:14,background:T.surf2,borderRadius:10,padding:14}}>
+            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:10}}>
+              <div style={{display:'flex',gap:8,alignItems:'center'}}>
+                <span style={{fontWeight:700,color:T.text,fontSize:12}}>{mb.name}</span>
+                <Badge role={mb.role}/>
+                {mb.kpi_revenue_override&&<span style={{fontSize:8,fontWeight:700,padding:'2px 7px',borderRadius:99,background:'#0d2040',color:T.blue,letterSpacing:1}}>KPI RIÊNG</span>}
+              </div>
+              <div style={{display:'flex',gap:7}}>
+                {editKpi===mb.id?(
+                  <><Btn small onClick={()=>saveKpi(mb.id)}>LƯU</Btn><Btn small outline onClick={()=>setEditKpi(null)}>HỦY</Btn></>
+                ):(
+                  <><Btn small outline onClick={()=>startKpi(mb)}>CHỈNH KPI</Btn>
+                  {mb.kpi_revenue_override&&<Btn small outline onClick={()=>resetKpi(mb.id)}>RESET</Btn>}</>
+                )}
+              </div>
+            </div>
+            {editKpi===mb.id&&<div style={{overflowX:'auto'}}>
+              <table style={{width:'100%',fontSize:11}}>
+                <thead><tr>
+                  {['THÁNG','MỤC TIÊU DOANH THU','MỤC TIÊU LỢI NHUẬN'].map(h=>(
+                    <th key={h} style={{padding:'5px 8px',textAlign:'left',color:T.muted,fontWeight:700,fontSize:8,letterSpacing:2}}>{h}</th>
+                  ))}
+                </tr></thead>
+                <tbody>{GLOBAL_KPI.map((k,i)=>(
+                  <tr key={i} style={{borderBottom:`1px solid ${T.border}22`}}>
+                    <td style={{padding:'4px 8px',color:T.muted,fontWeight:600,whiteSpace:'nowrap',fontSize:11}}>{k.label.slice(0,3)}</td>
+                    <td style={{padding:'3px 8px'}}>
+                      <input value={kpiD[i]?.r||''} onChange={e=>setKpiD(d=>({...d,[i]:{...d[i],r:e.target.value}}))}
+                        style={{width:'100%',background:T.surf,border:`1px solid ${T.border}`,borderRadius:5,color:T.text,fontFamily:'inherit',fontSize:11,padding:'5px 8px',outline:'none'}}/>
+                    </td>
+                    <td style={{padding:'3px 8px'}}>
+                      <input value={kpiD[i]?.p||''} onChange={e=>setKpiD(d=>({...d,[i]:{...d[i],p:e.target.value}}))}
+                        style={{width:'100%',background:T.surf,border:`1px solid ${T.border}`,borderRadius:5,color:T.text,fontFamily:'inherit',fontSize:11,padding:'5px 8px',outline:'none'}}/>
+                    </td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>}
+          </div>
+        ))}
+        {!det?.members?.length&&<div style={{color:T.muted,fontSize:12,textAlign:'center',padding:12}}>Thêm thành viên trước</div>}
+      </Card>}
+    </div>}
+  </div>;
+}
+
+// ─── USERS PAGE ───────────────────────────────────────────────────────────────
+function UsersPage() {
+  const {user:me}=useAuth();
+  const [users,setUsers]=useState([]);
+  const [load,setLoad]=useState(true);
+  const [upd,setUpd]=useState(null);
+  const {m:tm,t:tt,show}=useToast();
+
+  useEffect(()=>{A.get('/users').then(d=>setUsers(d.users)).catch(e=>show(e.message,'err')).finally(()=>setLoad(false));}, []);
+
+  const updRole=async(uid,role)=>{
+    setUpd(uid);
+    try{await A.put(`/users/${uid}/role`,{role});setUsers(p=>p.map(u=>u.id===uid?{...u,role}:u));show('Đã cập nhật role!');}
+    catch(e){show(e.message,'err');}
+    setUpd(null);
+  };
+  const delUser=async uid=>{
+    if(!confirm('Xóa user này vĩnh viễn?'))return;
+    try{await A.del(`/users/${uid}`);setUsers(p=>p.filter(u=>u.id!==uid));show('Đã xóa');}
+    catch(e){show(e.message,'err');}
+  };
+
+  if(load) return <div style={{padding:40,textAlign:'center',color:T.muted,fontSize:12}}>Đang tải...</div>;
+
+  return <div style={{padding:'18px 22px'}}>
+    <Toast m={tm} t={tt}/>
+    <div style={{marginBottom:18}}>
+      <div style={{fontSize:9,letterSpacing:4,color:T.muted,fontWeight:700}}>ADMIN</div>
+      <div style={{fontSize:20,fontWeight:700,color:T.text}}>Quản Lý User</div>
+      <div style={{fontSize:12,color:T.muted}}>{users.length} tài khoản đã đăng ký</div>
+    </div>
+    <Card style={{padding:0,overflow:'hidden'}}>
+      <table style={{width:'100%',fontSize:12}}>
+        <thead><tr style={{background:T.surf2}}>
+          {['USER','EMAIL','ROLE','NGÀY TẠO','HÀNH ĐỘNG'].map(h=>(
+            <th key={h} style={{padding:'10px 13px',textAlign:'left',fontSize:8,letterSpacing:2,color:T.muted,fontWeight:700,borderBottom:`1px solid ${T.border}`}}>{h}</th>
+          ))}
+        </tr></thead>
+        <tbody>{users.map(u=>(
+          <tr key={u.id} style={{borderBottom:`1px solid ${T.border}22`}}
+            onMouseEnter={e=>e.currentTarget.style.background='#0d2040'}
+            onMouseLeave={e=>e.currentTarget.style.background='transparent'}>
+            <td style={{padding:'10px 13px'}}>
+              <div style={{fontWeight:700,color:T.text,fontSize:12}}>{u.name}{u.id===me.id&&<span style={{marginLeft:7,fontSize:9,color:T.muted}}>(bạn)</span>}</div>
+              <div style={{fontSize:9,color:T.dim,fontFamily:'monospace'}}>{u.id}</div>
+            </td>
+            <td style={{padding:'10px 13px',color:T.muted,fontSize:11}}>{u.email}</td>
+            <td style={{padding:'10px 13px'}}>
+              {me.role==='admin'&&u.id!==me.id?(
+                <select value={u.role} onChange={e=>updRole(u.id,e.target.value)} disabled={upd===u.id}
+                  style={{background:ROLE_C[u.role]?.bg||T.surf2,color:ROLE_C[u.role]?.c||T.muted,border:'none',borderRadius:99,padding:'3px 10px',fontFamily:'inherit',fontSize:9,fontWeight:700,cursor:'pointer',letterSpacing:1}}>
+                  {['admin','manager','member'].map(r=><option key={r} value={r}>{r.toUpperCase()}</option>)}
+                </select>
+              ):<Badge role={u.role}/>}
+            </td>
+            <td style={{padding:'10px 13px',color:T.muted,fontSize:10}}>{new Date(u.created_at*1000).toLocaleDateString('vi-VN')}</td>
+            <td style={{padding:'10px 13px'}}>
+              {me.role==='admin'&&u.id!==me.id&&<Btn small danger onClick={()=>delUser(u.id)}>XÓA</Btn>}
+            </td>
+          </tr>
+        ))}</tbody>
+      </table>
+    </Card>
+  </div>;
+}
+
+// ─── APP SHELL ────────────────────────────────────────────────────────────────
+function AppShell() {
+  const {user,boot,logout}=useAuth();
+  const [page,setPage]=useState('kpi');
+
+  if(boot) return <div style={{minHeight:'100vh',background:T.bg,display:'flex',alignItems:'center',justifyContent:'center',color:T.muted,fontFamily:'inherit',fontSize:12}}>Đang tải...</div>;
+  if(!user) return <Login/>;
+
+  const isAdmin=user.role==='admin';
+  const canMgr=['admin','manager'].includes(user.role);
+  const nav=[
+    {k:'kpi',l:'◉ KPI CỦA TÔI',show:true},
+    {k:'dash',l:'▦ DASHBOARD',show:canMgr},
+    {k:'teams',l:'◈ TEAMS',show:canMgr},
+    {k:'users',l:'⚙ USERS',show:isAdmin},
+  ].filter(n=>n.show);
+
+  return <div style={{minHeight:'100vh',background:T.bg,color:T.text,fontFamily:'inherit'}}>
+    {/* navbar */}
+    <div style={{background:T.surf,borderBottom:`1px solid ${T.border}`,padding:'0 22px',display:'flex',alignItems:'center',justifyContent:'space-between',height:54,position:'sticky',top:0,zIndex:100}}>
+      <div style={{display:'flex',alignItems:'center',gap:18}}>
+        <div style={{fontSize:14,fontWeight:700,color:T.text,letterSpacing:-0.5}}>KPI<span style={{color:T.blue}}>2026</span></div>
+        <div style={{display:'flex',gap:2}}>
+          {nav.map(({k,l})=>(
+            <button key={k} onClick={()=>setPage(k)}
+              style={{padding:'5px 12px',background:page===k?T.surf2:'transparent',color:page===k?T.blue:T.muted,border:page===k?`1px solid ${T.border}`:'1px solid transparent',cursor:'pointer',fontFamily:'inherit',fontSize:10,fontWeight:700,letterSpacing:1.5,borderRadius:7,transition:'all .15s'}}>
+              {l}</button>
+          ))}
+        </div>
+      </div>
+      <div style={{display:'flex',alignItems:'center',gap:10}}>
+        <div style={{textAlign:'right'}}>
+          <div style={{fontSize:12,fontWeight:700,color:T.text}}>{user.name}</div>
+          <div style={{fontSize:9,color:T.muted}}>{user.email}</div>
+        </div>
+        <Badge role={user.role}/>
+        <button onClick={logout} style={{padding:'5px 11px',borderRadius:7,border:`1px solid ${T.border}`,background:'transparent',color:T.muted,fontFamily:'inherit',fontSize:10,fontWeight:700,cursor:'pointer',letterSpacing:1}}>LOGOUT</button>
+      </div>
+    </div>
+    {page==='kpi'  &&<KPITracker uid={user.id} userRole={user.role}/>}
+    {page==='dash' &&canMgr&&<AdminDash/>}
+    {page==='teams'&&canMgr&&<TeamsPage/>}
+    {page==='users'&&isAdmin&&<UsersPage/>}
+  </div>;
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(
+  <AuthProvider><AppShell/></AuthProvider>
+);
+</script>
+</body>
+</html>
